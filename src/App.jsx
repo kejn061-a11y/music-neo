@@ -75,14 +75,12 @@ export default function App() {
     getFromDB().then(setOfflineSongs).catch(console.error);
   }, []);
 
-  // ПОИСК ЧЕРЕЗ DEEZER API (Вместо iTunes)
+  // ПОИСК ЧЕРЕЗ НАШ НОВЫЙ СЕРВЕР
   const searchMusic = async (searchQuery) => {
     if (!searchQuery.trim()) return;
     setLoading(true);
     try {
-      // Ищем через прокси для Deezer, чтобы обойти CORS
-      const proxyUrl = `https://corsproxy.io/?${encodeURIComponent(`https://api.deezer.com/search?q=${encodeURIComponent(searchQuery)}`)}`;
-      const res = await fetch(proxyUrl);
+      const res = await fetch(`https://kejn061-a11y.github.io/music-neo/api/search?q=${encodeURIComponent(searchQuery)}`);
       const data = await res.json();
       
       const formatted = (data.data || []).map(item => ({
@@ -101,11 +99,10 @@ export default function App() {
     }
   };
 
-  // ФУНКЦИЯ ПЛЕЕРА (Исправлено двойное нажатие)
+  // ФУНКЦИЯ ПЛЕЕРА
   const playSong = (song) => {
     if (!audioRef.current) return;
     
-    // Если песня уже играет, ставим на паузу/плей
     if (current?.id === song.id) {
       togglePlay();
       return;
@@ -115,20 +112,17 @@ export default function App() {
     setPlaying(true);
     audioRef.current.src = song.audioUrl;
     
-    // Небольшая задержка, чтобы WebView успел загрузить src
     setTimeout(() => {
       audioRef.current.play().catch(e => console.log('Play error:', e));
     }, 100);
   };
 
-  // СКАЧИВАНИЕ (Deezer отдает реальные MP3)
+  // СКАЧИВАНИЕ
   const downloadSong = async (song) => {
     if (offlineSongs.find(s => s.id === song.id)) return alert('Уже скачано!');
     try {
       const response = await fetch(song.audioUrl);
       const blob = await response.blob();
-      
-      // Создаем локальную ссылку на файл
       const localUrl = URL.createObjectURL(blob);
       const offlineSong = { ...song, audioUrl: localUrl, isOffline: true };
       
@@ -227,7 +221,6 @@ export default function App() {
           {!loading && songs.length === 0 && <div className="empty">🎵 Введи название песни</div>}
           
           {songs.map((s) => (
-            // Главный клик по карточке запускает песню
             <article key={s.id} className={`card ${current?.id === s.id ? 'playing' : ''}`} onClick={() => playSong(s)}>
               <div className="cover">
                 {s.cover ? <img src={s.cover} alt={s.title} /> : <span className="cover-emoji">🎵</span>}
@@ -237,7 +230,7 @@ export default function App() {
                 <div className="card-title">{s.title}</div>
                 <div className="card-artist">{s.artist}</div>
               </div>
-              <div className="card-actions" onClick={(e) => e.stopPropagation()}> {/* Останавливаем клик, чтобы кнопки работали отдельно */}
+              <div className="card-actions" onClick={(e) => e.stopPropagation()}>
                 <button className="action-btn play-btn" onClick={() => playSong(s)}>
                   {current?.id === s.id && playing ? '⏸️' : '▶️'}
                 </button>
