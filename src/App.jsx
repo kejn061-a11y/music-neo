@@ -1,22 +1,19 @@
 import { useState, useEffect, useRef } from 'react';
 
-// Вспомогательные функции для IndexedDB (Скачивание)
+// --- База данных для скачивания ---
 const DB_NAME = 'MusicNeoDB';
 const STORE_NAME = 'offline_songs';
 
-const openDB = () => {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-};
+const openDB = () => new Promise((resolve, reject) => {
+  const request = indexedDB.open(DB_NAME, 1);
+  request.onupgradeneeded = (e) => {
+    if (!e.target.result.objectStoreNames.contains(STORE_NAME)) {
+      e.target.result.createObjectStore(STORE_NAME, { keyPath: 'id' });
+    }
+  };
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
 
 const saveToDB = async (song) => {
   const db = await openDB();
@@ -32,8 +29,7 @@ const getFromDB = async () => {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const request = store.getAll();
+    const request = tx.objectStore(STORE_NAME).getAll();
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -49,34 +45,36 @@ const deleteFromDB = async (id) => {
   });
 };
 
-// Форматирование времени (120 -> 2:00)
-const formatTime = (seconds) => {
-  if (isNaN(seconds)) return '0:00';
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
+const formatTime = (sec) => {
+  if (isNaN(sec)) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'playlist'
+  const [activeTab, setActiveTab] = useState('home');
   const [query, setQuery] = useState('');
   const [songs, setSongs] = useState([]);
   const [offlineSongs, setOfflineSongs] = useState([]);
   const [loading, setLoading] = useState(false);
+  
   const [current, setCurrent] = useState(null);
   const [playing, setPlaying] = useState(false);
-  
-  // Состояние плеера
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  
+  // Счётчик прослушиваний (хранится в localStorage)
+  const [playCounts, setPlayCounts] = useState(() => {
+    return JSON.parse(localStorage.getItem('neo-playcounts') || '{}');
+  });
+
   const audioRef = useRef(null);
 
-  // Загружаем скачанные песни при старте
   useEffect(() => {
     getFromDB().then(setOfflineSongs).catch(console.error);
   }, []);
 
-  // Поиск в iTunes
   const searchMusic = async (searchQuery) => {
     if (!searchQuery.trim()) return;
     setLoading(true);
@@ -98,7 +96,6 @@ export default function App() {
     }
   };
 
-  // Запуск трека
   const playSong = (song) => {
     setCurrent(song);
     setPlaying(true);
@@ -108,29 +105,22 @@ export default function App() {
     }
   };
 
-  // Скачивание трека
   const downloadSong = async (song) => {
-    if (offlineSongs.find(s => s.id === song.id)) return; // Уже скачано
+    if (offlineSongs.find(s => s.id === song.id)) return alert('Уже скачано!');
     try {
-      // Скачиваем аудио как Blob
       const response = await fetch(song.audioUrl);
       const blob = await response.blob();
-      
-      // Создаем локальную ссылку на файл
       const localUrl = URL.createObjectURL(blob);
-      
       const offlineSong = { ...song, audioUrl: localUrl, isOffline: true };
       await saveToDB(offlineSong);
       setOfflineSongs(prev => [...prev, offlineSong]);
-      
-      alert(`Песня "${song.title}" скачана!`);
+      alert(`"${song.title}" добавлена в плейлист!`);
     } catch (err) {
       console.error(err);
-      alert('Ошибка при скачивании (возможно, CORS блокирует запрос).');
+      alert('Ошибка скачивания. iTunes блокирует загрузку.');
     }
   };
 
-  // Удаление из скачанных
   const removeOffline = async (id) => {
     await deleteFromDB(id);
     setOfflineSongs(prev => prev.filter(s => s.id !== id));
@@ -140,7 +130,6 @@ export default function App() {
     }
   };
 
-  // Управление плеером
   const togglePlay = () => {
     if (!audioRef.current || !current) return;
     if (playing) audioRef.current.pause();
@@ -149,14 +138,20 @@ export default function App() {
   };
 
   const handleTimeUpdate = () => {
-    if (audioRef.current) {
-      setCurrentTime(audioRef.current.currentTime);
-    }
+    if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
   };
 
   const handleLoadedMetadata = () => {
-    if (audioRef.current) {
-      setDuration(audioRef.current.duration);
+    if (audioRef.current) setDuration(audioRef.current.duration);
+  };
+
+  const handleEnded = () => {
+    setPlaying(false);
+    // Добавляем прослушивание
+    if (current) {
+      const newCounts = { ...playCounts, [current.id]: (playCounts[current.id] || 0) + 1 };
+      setPlayCounts(newCounts);
+      localStorage.setItem('neo-playcounts', JSON.stringify(newCounts));
     }
   };
 
@@ -169,37 +164,59 @@ export default function App() {
   };
 
   const skip = (seconds) => {
-    if (audioRef.current) {
-      audioRef.current.currentTime += seconds;
-    }
+    if (audioRef.current) audioRef.current.currentTime += seconds;
   };
+
+  // Компонент карточки, чтобы не дублировать код
+  const SongCard = ({ song, isOffline }) => (
+    <article className={`card ${current?.id === song.id ? 'playing' : ''}`}>
+      <div className="cover" onClick={() => playSong(song)}>
+        {song.cover ? <img src={song.cover} alt={song.title} /> : <span className="cover-emoji">🎵</span>}
+        {playCounts[song.id] > 0 && <span className="badge">▶ {playCounts[song.id]}</span>}
+      </div>
+      <div className="card-info" onClick={() => playSong(song)}>
+        <div className="card-title">{song.title}</div>
+        <div className="card-artist">{song.artist}</div>
+      </div>
+      <div className="card-actions">
+        <button className="action-btn play-btn" onClick={(e) => { e.stopPropagation(); playSong(song); }}>▶️</button>
+        {!isOffline ? (
+          <button className="action-btn download-btn" onClick={(e) => { e.stopPropagation(); downloadSong(song); }}>⬇️</button>
+        ) : (
+          <button className="action-btn delete-btn" onClick={(e) => { e.stopPropagation(); removeOffline(song.id); }}>🗑️</button>
+        )}
+      </div>
+    </article>
+  );
 
   return (
     <div className="app">
+      {/* Вкладки теперь в самом верху */}
+      <div className="top-tabs">
+        <button className={`top-tab ${activeTab === 'home' ? 'active' : ''}`} onClick={() => setActiveTab('home')}>
+          🏠 Главная
+        </button>
+        <button className={`top-tab ${activeTab === 'playlist' ? 'active' : ''}`} onClick={() => setActiveTab('playlist')}>
+          📁 Плейлист
+        </button>
+      </div>
+
       <header className="header">
         <div className="logo">
           <span className="logo-neo">NEO</span>
           <span className="logo-text">Music</span>
         </div>
         
-        {/* Вкладки */}
-        <div className="main-tabs">
-          <button className={`main-tab ${activeTab === 'home' ? 'active' : ''}`} onClick={() => setActiveTab('home')}>🏠 Главная</button>
-          <button className={`main-tab ${activeTab === 'playlist' ? 'active' : ''}`} onClick={() => setActiveTab('playlist')}>📁 Плейлист</button>
-        </div>
-
         {activeTab === 'home' && (
-          <>
-            <div className="search">
-              <span className="search-icon">🔍</span>
-              <input 
-                value={query} 
-                onChange={(e) => setQuery(e.target.value)} 
-                onKeyDown={(e) => e.key === 'Enter' && searchMusic(query)}
-                placeholder="Введи название и нажми Enter..." 
-              />
-            </div>
-          </>
+          <div className="search">
+            <span className="search-icon">🔍</span>
+            <input 
+              value={query} 
+              onChange={(e) => setQuery(e.target.value)} 
+              onKeyDown={(e) => e.key === 'Enter' && searchMusic(query)}
+              placeholder="Введи название и нажми Enter..." 
+            />
+          </div>
         )}
       </header>
 
@@ -207,75 +224,38 @@ export default function App() {
         <main className="grid">
           {loading && <div className="empty">⏳ Загрузка...</div>}
           {!loading && songs.length === 0 && <div className="empty">🎵 Введи название песни</div>}
-          
-          {songs.map((s) => (
-            <article key={s.id} className={`card ${current?.id === s.id ? 'playing' : ''}`}>
-              <div className="cover" onClick={() => playSong(s)}>
-                {s.cover ? <img src={s.cover} alt={s.title} style={{width:'100%', height:'100%', objectFit:'cover'}} /> : <span>🎵</span>}
-              </div>
-              <div className="card-info">
-                <div className="card-title">{s.title}</div>
-                <div className="card-artist">{s.artist}</div>
-              </div>
-              <div className="card-actions">
-                <button className="action-btn play-btn" onClick={() => playSong(s)}>▶️</button>
-                <button className="action-btn" onClick={() => downloadSong(s)}>⬇️</button>
-              </div>
-            </article>
-          ))}
+          {songs.map((s) => <SongCard key={s.id} song={s} isOffline={false} />)}
         </main>
       )}
 
       {activeTab === 'playlist' && (
         <main className="grid">
           {offlineSongs.length === 0 && <div className="empty">Здесь пока пусто. Скачай песни на главной!</div>}
-          {offlineSongs.map((s) => (
-            <article key={s.id} className={`card ${current?.id === s.id ? 'playing' : ''}`}>
-              <div className="cover" onClick={() => playSong(s)}>
-                {s.cover ? <img src={s.cover} alt={s.title} style={{width:'100%', height:'100%', objectFit:'cover'}} /> : <span>🎵</span>}
-                <span className="badge" style={{background: '#00e5ff', color: '#000'}}>Offline</span>
-              </div>
-              <div className="card-info">
-                <div className="card-title">{s.title}</div>
-                <div className="card-artist">{s.artist}</div>
-              </div>
-              <div className="card-actions">
-                <button className="action-btn play-btn" onClick={() => playSong(s)}>▶️</button>
-                <button className="action-btn" onClick={() => removeOffline(s.id)}>🗑️</button>
-              </div>
-            </article>
-          ))}
+          {offlineSongs.map((s) => <SongCard key={s.id} song={s} isOffline={true} />)}
         </main>
       )}
 
-      {/* Новый плеер */}
       {current && (
         <div className="player">
           <div className="player-top">
             <div className="player-cover">
-               {current.cover ? <img src={current.cover} alt="" style={{width:'100%', height:'100%', borderRadius:'8px'}} /> : '🎵'}
+               {current.cover ? <img src={current.cover} alt="" /> : '🎵'}
             </div>
             <div className="player-info">
               <div className="player-title">{current.title}</div>
               <div className="player-artist">{current.artist}</div>
             </div>
             <div className="player-controls">
-              <button className="ctrl-btn" onClick={() => skip(-10)}>⏪ 10</button>
+              <button className="ctrl-btn" onClick={() => skip(-10)}>⏪</button>
               <button className="ctrl-btn play" onClick={togglePlay}>{playing ? '⏸️' : '▶️'}</button>
-              <button className="ctrl-btn" onClick={() => skip(10)}>10 ⏩</button>
+              <button className="ctrl-btn" onClick={() => skip(10)}>⏩</button>
             </div>
           </div>
           
-          {/* Прогресс-бар и таймер */}
           <div className="progress-container">
             <span className="time">{formatTime(currentTime)}</span>
             <input 
-              type="range" 
-              className="seek-slider" 
-              min="0" 
-              max={duration || 0} 
-              value={currentTime} 
-              onChange={handleSeek}
+              type="range" className="seek-slider" min="0" max={duration || 0} value={currentTime} onChange={handleSeek}
             />
             <span className="time">{formatTime(duration)}</span>
           </div>
@@ -284,7 +264,7 @@ export default function App() {
             ref={audioRef} 
             onTimeUpdate={handleTimeUpdate} 
             onLoadedMetadata={handleLoadedMetadata}
-            onEnded={() => setPlaying(false)}
+            onEnded={handleEnded}
           />
         </div>
       )}
