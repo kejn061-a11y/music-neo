@@ -64,7 +64,6 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   
-  // Счётчик прослушиваний
   const [playCounts, setPlayCounts] = useState(() => {
     return JSON.parse(localStorage.getItem('neo-playcounts') || '{}');
   });
@@ -75,12 +74,12 @@ export default function App() {
     getFromDB().then(setOfflineSongs).catch(console.error);
   }, []);
 
-  // ПОИСК ЧЕРЕЗ НАШ НОВЫЙ СЕРВЕР
+  // ПОИСК ЧЕРЕЗ РАБОЧИЙ ПРОКСИ
   const searchMusic = async (searchQuery) => {
     if (!searchQuery.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`https://kejn061-a11y.github.io/music-neo/api/search?q=${encodeURIComponent(searchQuery)}`);
+      const res = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(`https://api.deezer.com/search?q=${encodeURIComponent(searchQuery)}`)}`);
       const data = await res.json();
       
       const formatted = (data.data || []).map(item => ({
@@ -88,7 +87,7 @@ export default function App() {
         title: item.title,
         artist: item.artist.name,
         cover: item.album.cover_xl,
-        audioUrl: item.preview, // Ссылка на mp3 файл
+        audioUrl: item.preview,
       }));
       setSongs(formatted);
     } catch (err) {
@@ -99,7 +98,6 @@ export default function App() {
     }
   };
 
-  // ФУНКЦИЯ ПЛЕЕРА
   const playSong = (song) => {
     if (!audioRef.current) return;
     
@@ -117,7 +115,6 @@ export default function App() {
     }, 100);
   };
 
-  // СКАЧИВАНИЕ
   const downloadSong = async (song) => {
     if (offlineSongs.find(s => s.id === song.id)) return alert('Уже скачано!');
     try {
