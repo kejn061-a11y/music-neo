@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 
-// --- База данных для скачивания ---
+// --- Работа с IndexedDB для скачивания ---
 const DB_NAME = 'MusicNeoDB';
 const STORE_NAME = 'offline_songs';
 
@@ -64,7 +64,7 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   
-  // Счётчик прослушиваний (хранится в localStorage)
+  // Счётчик прослушиваний
   const [playCounts, setPlayCounts] = useState(() => {
     return JSON.parse(localStorage.getItem('neo-playcounts') || '{}');
   });
@@ -75,49 +75,69 @@ export default function App() {
     getFromDB().then(setOfflineSongs).catch(console.error);
   }, []);
 
+  // ПОИСК ЧЕРЕЗ DEEZER API (Вместо iTunes)
   const searchMusic = async (searchQuery) => {
     if (!searchQuery.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(searchQuery)}&media=music&limit=25`);
+      // Ищем через прокси для Deezer, чтобы обойти CORS
+      const proxyUrl = `https://corsproxy.io/?${encodeURIComponent(`https://api.deezer.com/search?q=${encodeURIComponent(searchQuery)}`)}`;
+      const res = await fetch(proxyUrl);
       const data = await res.json();
-      const formatted = (data.results || []).map(item => ({
-        id: item.trackId,
-        title: item.trackName,
-        artist: item.artistName,
-        cover: item.artworkUrl100?.replace('100x100', '400x400'),
-        audioUrl: item.previewUrl,
+      
+      const formatted = (data.data || []).map(item => ({
+        id: String(item.id),
+        title: item.title,
+        artist: item.artist.name,
+        cover: item.album.cover_xl,
+        audioUrl: item.preview, // Ссылка на mp3 файл
       }));
       setSongs(formatted);
     } catch (err) {
       console.error(err);
+      alert('Ошибка поиска. Проверьте интернет.');
     } finally {
       setLoading(false);
     }
   };
 
+  // ФУНКЦИЯ ПЛЕЕРА (Исправлено двойное нажатие)
   const playSong = (song) => {
+    if (!audioRef.current) return;
+    
+    // Если песня уже играет, ставим на паузу/плей
+    if (current?.id === song.id) {
+      togglePlay();
+      return;
+    }
+
     setCurrent(song);
     setPlaying(true);
-    if (audioRef.current) {
-      audioRef.current.src = song.audioUrl;
-      audioRef.current.play().catch(e => console.log(e));
-    }
+    audioRef.current.src = song.audioUrl;
+    
+    // Небольшая задержка, чтобы WebView успел загрузить src
+    setTimeout(() => {
+      audioRef.current.play().catch(e => console.log('Play error:', e));
+    }, 100);
   };
 
+  // СКАЧИВАНИЕ (Deezer отдает реальные MP3)
   const downloadSong = async (song) => {
     if (offlineSongs.find(s => s.id === song.id)) return alert('Уже скачано!');
     try {
       const response = await fetch(song.audioUrl);
       const blob = await response.blob();
+      
+      // Создаем локальную ссылку на файл
       const localUrl = URL.createObjectURL(blob);
       const offlineSong = { ...song, audioUrl: localUrl, isOffline: true };
+      
       await saveToDB(offlineSong);
       setOfflineSongs(prev => [...prev, offlineSong]);
       alert(`"${song.title}" добавлена в плейлист!`);
     } catch (err) {
       console.error(err);
-      alert('Ошибка скачивания. iTunes блокирует загрузку.');
+      alert('Ошибка при скачивании.');
     }
   };
 
@@ -127,14 +147,19 @@ export default function App() {
     if (current?.id === id) {
       setCurrent(null);
       setPlaying(false);
+      audioRef.current.pause();
     }
   };
 
   const togglePlay = () => {
     if (!audioRef.current || !current) return;
-    if (playing) audioRef.current.pause();
-    else audioRef.current.play().catch(e => console.log(e));
-    setPlaying(!playing);
+    if (playing) {
+      audioRef.current.pause();
+      setPlaying(false);
+    } else {
+      audioRef.current.play().catch(e => console.log(e));
+      setPlaying(true);
+    }
   };
 
   const handleTimeUpdate = () => {
@@ -147,7 +172,6 @@ export default function App() {
 
   const handleEnded = () => {
     setPlaying(false);
-    // Добавляем прослушивание
     if (current) {
       const newCounts = { ...playCounts, [current.id]: (playCounts[current.id] || 0) + 1 };
       setPlayCounts(newCounts);
@@ -167,31 +191,8 @@ export default function App() {
     if (audioRef.current) audioRef.current.currentTime += seconds;
   };
 
-  // Компонент карточки, чтобы не дублировать код
-  const SongCard = ({ song, isOffline }) => (
-    <article className={`card ${current?.id === song.id ? 'playing' : ''}`}>
-      <div className="cover" onClick={() => playSong(song)}>
-        {song.cover ? <img src={song.cover} alt={song.title} /> : <span className="cover-emoji">🎵</span>}
-        {playCounts[song.id] > 0 && <span className="badge">▶ {playCounts[song.id]}</span>}
-      </div>
-      <div className="card-info" onClick={() => playSong(song)}>
-        <div className="card-title">{song.title}</div>
-        <div className="card-artist">{song.artist}</div>
-      </div>
-      <div className="card-actions">
-        <button className="action-btn play-btn" onClick={(e) => { e.stopPropagation(); playSong(song); }}>▶️</button>
-        {!isOffline ? (
-          <button className="action-btn download-btn" onClick={(e) => { e.stopPropagation(); downloadSong(song); }}>⬇️</button>
-        ) : (
-          <button className="action-btn delete-btn" onClick={(e) => { e.stopPropagation(); removeOffline(song.id); }}>🗑️</button>
-        )}
-      </div>
-    </article>
-  );
-
   return (
     <div className="app">
-      {/* Вкладки теперь в самом верху */}
       <div className="top-tabs">
         <button className={`top-tab ${activeTab === 'home' ? 'active' : ''}`} onClick={() => setActiveTab('home')}>
           🏠 Главная
@@ -224,14 +225,50 @@ export default function App() {
         <main className="grid">
           {loading && <div className="empty">⏳ Загрузка...</div>}
           {!loading && songs.length === 0 && <div className="empty">🎵 Введи название песни</div>}
-          {songs.map((s) => <SongCard key={s.id} song={s} isOffline={false} />)}
+          
+          {songs.map((s) => (
+            // Главный клик по карточке запускает песню
+            <article key={s.id} className={`card ${current?.id === s.id ? 'playing' : ''}`} onClick={() => playSong(s)}>
+              <div className="cover">
+                {s.cover ? <img src={s.cover} alt={s.title} /> : <span className="cover-emoji">🎵</span>}
+                {playCounts[s.id] > 0 && <span className="badge">▶ {playCounts[s.id]}</span>}
+              </div>
+              <div className="card-info">
+                <div className="card-title">{s.title}</div>
+                <div className="card-artist">{s.artist}</div>
+              </div>
+              <div className="card-actions" onClick={(e) => e.stopPropagation()}> {/* Останавливаем клик, чтобы кнопки работали отдельно */}
+                <button className="action-btn play-btn" onClick={() => playSong(s)}>
+                  {current?.id === s.id && playing ? '⏸️' : '▶️'}
+                </button>
+                <button className="action-btn download-btn" onClick={() => downloadSong(s)}>⬇️</button>
+              </div>
+            </article>
+          ))}
         </main>
       )}
 
       {activeTab === 'playlist' && (
         <main className="grid">
           {offlineSongs.length === 0 && <div className="empty">Здесь пока пусто. Скачай песни на главной!</div>}
-          {offlineSongs.map((s) => <SongCard key={s.id} song={s} isOffline={true} />)}
+          {offlineSongs.map((s) => (
+            <article key={s.id} className={`card ${current?.id === s.id ? 'playing' : ''}`} onClick={() => playSong(s)}>
+              <div className="cover">
+                {s.cover ? <img src={s.cover} alt={s.title} /> : <span className="cover-emoji">🎵</span>}
+                <span className="badge" style={{borderColor: '#ff3366', color: '#ff3366'}}>Offline</span>
+              </div>
+              <div className="card-info">
+                <div className="card-title">{s.title}</div>
+                <div className="card-artist">{s.artist}</div>
+              </div>
+              <div className="card-actions" onClick={(e) => e.stopPropagation()}>
+                <button className="action-btn play-btn" onClick={() => playSong(s)}>
+                  {current?.id === s.id && playing ? '⏸️' : '▶️'}
+                </button>
+                <button className="action-btn delete-btn" onClick={() => removeOffline(s.id)}>🗑️</button>
+              </div>
+            </article>
+          ))}
         </main>
       )}
 
