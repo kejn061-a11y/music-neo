@@ -74,14 +74,25 @@ export default function App() {
     getFromDB().then(setOfflineSongs).catch(console.error);
   }, []);
 
-  // ПОИСК ЧЕРЕЗ РАБОЧИЙ ПРОКСИ
+  // ПОИСК ЧЕРЕЗ РАБОЧИЙ ПРОКСИ proxy.cors.dev
   const searchMusic = async (searchQuery) => {
     if (!searchQuery.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(`https://api.deezer.com/search?q=${encodeURIComponent(searchQuery)}`)}`);
-      const data = await res.json();
+      const proxyUrl = 'https://proxy.cors.dev/';
+      const targetUrl = `https://api.deezer.com/search?q=${encodeURIComponent(searchQuery)}`;
       
+      const res = await fetch(proxyUrl + targetUrl);
+      
+      // Проверка, что ответ действительно JSON
+      const text = await res.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        throw new Error('Прокси вернул не JSON');
+      }
+
       const formatted = (data.data || []).map(item => ({
         id: String(item.id),
         title: item.title,
@@ -91,8 +102,8 @@ export default function App() {
       }));
       setSongs(formatted);
     } catch (err) {
-      console.error(err);
-      alert('Ошибка поиска. Проверьте интернет.');
+      console.error('Search error:', err);
+      alert('Ошибка поиска. Попробуйте еще раз или проверьте интернет.');
     } finally {
       setLoading(false);
     }
