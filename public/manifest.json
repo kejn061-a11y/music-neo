@@ -1,0 +1,16 @@
+{
+  "name": "Music NEO",
+  "short_name": "Music NEO",
+  "description": "Музыка, которая тебя понимает",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a12",
+  "theme_color": "#b026ff",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

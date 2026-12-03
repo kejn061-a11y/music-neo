@@ -1,0 +1,101 @@
+rt { useState, useMemo, useEffect, useRef } from 'react';
+import { SONGS, CATEGORIES } from './data/songs.js';
+import { neoSearch } from './utils/search.js';
+
+const formatViews = (v) => {
+  if (v >= 1000000) return (v / 1000000).toFixed(1) + 'M';
+  if (v >= 1000) return Math.round(v / 1000) + 'K';
+  return v;
+};
+const COVER_EMOJI = ['🎵','🎶','🎧','🎤','🎸','🎹','🥁','🎷','🎺','🎻'];
+const getEmoji = (id) => COVER_EMOJI[id % COVER_EMOJI.length];
+
+export default function App() {
+  const [cat, setCat] = useState('all');
+  const [query, setQuery] = useState('');
+  const [liked, setLiked] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('neo-liked') || '[]'); }
+    catch { return []; }
+  });
+  const [current, setCurrent] = useState(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const timerRef = useRef(null);
+
+  useEffect(() => { localStorage.setItem('neo-liked', JSON.stringify(liked)); }, [liked]);
+
+  useEffect(() => {
+    if (!playing) return;
+    timerRef.current = setInterval(() => {
+      setProgress((p) => { if (p >= 100) { setPlaying(false); return 0; } return p + 1.2; });
+    }, 120);
+    return () => clearInterval(timerRef.current);
+  }, [playing]);
+
+  const songs = useMemo(() => {
+    if (query.trim()) return neoSearch(query, SONGS);
+    if (cat === 'liked') return SONGS.filter((s) => liked.includes(s.id)).sort((a, b) => b.views - a.views);
+    const base = cat === 'all' ? SONGS : SONGS.filter((s) => s.cat === cat);
+    return [...base].sort((a, b) => b.views - a.views);
+  }, [query, cat, liked]);
+
+  const sectionTitle = useMemo(() => {
+    if (query.trim()) return `🔍 Результаты: «${query}»`;
+    return CATEGORIES.find((c) => c.id === cat)?.title ?? 'Песни';
+  }, [query, cat]);
+
+  return (
+    <div className="app">
+      <header className="header">
+        <div className="logo"><span className="logo-neo">NEO</span><span className="logo-text">Music</span></div>
+        <p className="tagline">Музыка, которая тебя понимает</p>
+        <div className="search">
+          <span className="search-icon">🔍</span>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Название, исполнитель..." />
+          {query && <button className="clear-btn" onClick={() => setQuery('')}>✕</button>}
+        </div>
+        {query && <div className="neo-hint">⚡ NEO-поиск понимает опечатки</div>}
+      </header>
+
+      {!query && (
+        <nav className="tabs">
+          {CATEGORIES.map((c) => (
+            <button key={c.id} className={`tab ${cat === c.id ? 'active' : ''}`} onClick={() => setCat(c.id)}>{c.name}</button>
+          ))}
+        </nav>
+      )}
+
+      <h2 className="section-title">{sectionTitle}</h2>
+      <main className="grid">
+        {songs.length === 0 && <div className="empty"><div className="empty-emoji">😔</div><p>Ничего не найдено</p></div>}
+        {songs.map((s) => (
+          <article key={s.id} className={`card ${current?.id === s.id ? 'playing' : ''}`} onClick={() => { setCurrent(s); setProgress(0); setPlaying(true); }}>
+            <div className="cover">
+              <span className="cover-emoji">{getEmoji(s.id)}</span>
+              <span className="badge">{formatViews(s.views)} ▶</span>
+            </div>
+            <div className="card-info">
+              <div className="card-title">{s.title}</div>
+              <div className="card-artist">{s.artist}</div>
+            </div>
+            <button className={`like-btn ${liked.includes(s.id) ? 'liked' : ''}`} onClick={(e) => { e.stopPropagation(); setLiked(prev => prev.includes(s.id) ? prev.filter(x => x !== s.id) : [...prev, s.id]); }}>
+              {liked.includes(s.id) ? '❤️' : '🤍'}
+            </button>
+          </article>
+        ))}
+      </main>
+
+      {current && (
+        <div className="player">
+          <div className="player-progress" style={{ width: progress + '%' }} />
+          <div className="player-cover">{getEmoji(current.id)}</div>
+          <div className="player-info"><div className="player-title">{current.title}</div><div className="player-artist">{current.artist}</div></div>
+          <div className="player-controls">
+            <button className={`ctrl-btn ${liked.includes(current.id) ? 'liked' : ''}`} onClick={() => setLiked(prev => prev.includes(current.id) ? prev.filter(x => x !== current.id) : [...prev, current.id])}>{liked.includes(current.id) ? '❤️' : '🤍'}</button>
+            <button className="ctrl-btn play" onClick={() => setPlaying((p) => !p)}>{playing ? '⏸️' : '▶️'}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
