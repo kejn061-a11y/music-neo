@@ -32,7 +32,7 @@ export default function App() {
     setLoading(true);
     try {
       // Ищем через наш прокси
-      const res = await fetch(`/api/itunes/search?term=${encodeURIComponent(searchQuery)}&media=music&limit=25`);
+      const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(searchQuery)}&media=music&limit=25`);
       const data = await res.json();
       
       // Преобразуем ответ iTunes в наш формат
